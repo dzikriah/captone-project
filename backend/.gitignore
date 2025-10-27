@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+package-lock.json
+yarn.lock
+
+# Backend .gitignore (sudah correct)
+service-account.json
+serviceAccountKey.json
+*.json.key
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Service Account Keys
+service-account.json
+serviceAccountKey.json
+*.json.key
+
+# Logs
+logs/*.log
+logs/error.log
+logs/combined.log
+logs/exceptions.log
+logs/rejections.log
+!logs/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Build outputs
+dist/
+build/

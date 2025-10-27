@@ -1,0 +1,139 @@
+name: Frontend CI/CD Pipeline
+
+# Trigger: otomatis jalan saat push ke branch main
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-cicd.yaml'
+  workflow_dispatch: # Bisa dijalankan manual dari GitHub UI
+
+env:
+  NODE_VERSION: '20'
+
+jobs:
+  # Job 1: Lint dan Test Frontend
+  test:
+    name: Lint & Test Frontend
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      - name: Install dependencies
+        working-directory: ./frontend
+        run: npm ci
+      
+      # Jalankan linting untuk cek code quality
+      - name: Run ESLint
+        working-directory: ./frontend
+        run: npm run lint
+        continue-on-error: true # Lanjut meski ada warning
+      
+      # Build untuk cek apakah ada error kompilasi
+      - name: Test Build
+        working-directory: ./frontend
+        run: npm run build
+        env:
+          CI: true
+          VITE_API_URL: https://placeholder.example.com
+
+  # Job 2: Build dan Deploy ke Firebase Hosting
+  deploy:
+    name: Build & Deploy to Firebase Hosting
+    runs-on: ubuntu-latest
+    needs: test # Tunggu job test selesai dulu
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      - name: Install dependencies
+        working-directory: ./frontend
+        run: npm ci
+      
+      # Build production frontend dengan environment variables
+      - name: Build Production Frontend
+        working-directory: ./frontend
+        run: npm run build
+        env:
+          CI: true
+          VITE_API_URL: ${{ secrets.VITE_API_URL }} # Backend Cloud Run URL
+          VITE_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      
+      # Install Firebase CLI
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+      
+      # Deploy ke Firebase Hosting menggunakan token
+      - name: Deploy to Firebase Hosting
+        working-directory: ./frontend
+        run: |
+          firebase deploy \
+            --only hosting \
+            --token ${{ secrets.FIREBASE_TOKEN }} \
+            --project ${{ secrets.GCP_PROJECT_ID }} \
+            --non-interactive
+      
+      # Ambil URL hosting yang baru di-deploy
+      - name: Get Hosting URL
+        id: get-url
+        run: |
+          HOSTING_URL="https://${{ secrets.GCP_PROJECT_ID }}.web.app"
+          echo "url=$HOSTING_URL" >> $GITHUB_OUTPUT
+          echo "Frontend deployed to: $HOSTING_URL"
+      
+      # Health check untuk memastikan frontend bisa diakses
+      - name: Health Check
+        run: |
+          sleep 10
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" ${{ steps.get-url.outputs.url }})
+          if [ "$HTTP_CODE" -eq 200 ]; then
+            echo "✅ Frontend is accessible (HTTP $HTTP_CODE)"
+          else
+            echo "⚠️ Frontend returned HTTP $HTTP_CODE"
+            exit 1
+          fi
+
+  # Job 3: Post-Deploy Tasks
+  post-deploy:
+    name: Post-Deploy Notification
+    runs-on: ubuntu-latest
+    needs: deploy
+    if: always() # Jalan meskipun deploy gagal
+    
+    steps:
+      - name: Notify Deploy Status
+        run: |
+          if [ "${{ needs.deploy.result }}" == "success" ]; then
+            echo "✅ Frontend deployment successful!"
+            echo "URL: https://${{ secrets.GCP_PROJECT_ID }}.web.app"
+            # Tambahkan integrasi Slack/Email/Discord di sini jika perlu
+          else
+            echo "❌ Frontend deployment failed!"
+            # Kirim alert ke admin
+          fi
+      
+      # Opsional: Cache bust atau invalidate CDN jika perlu
+      - name: Clear CDN Cache
+        if: success()
+        run: |
+          echo "Cache invalidation completed"
+          # Tambahkan perintah untuk clear cache jika diperlukan

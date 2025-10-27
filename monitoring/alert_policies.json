@@ -1,0 +1,264 @@
+{
+  "policies": [
+    {
+      "displayName": "High CPU Usage - Backend",
+      "documentation": {
+        "content": "Alert ketika CPU utilization backend lebih dari 80% selama 5 menit berturut-turut. Ini bisa menandakan:\n- Traffic spike yang tidak terduga\n- Infinite loop di kode\n- Perlu scale up instance\n\nAction: Cek dashboard, review recent deployments, consider scaling.",
+        "mimeType": "text/markdown"
+      },
+      "conditions": [
+        {
+          "displayName": "CPU utilization over 80%",
+          "conditionThreshold": {
+            "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"rag-backend\" AND metric.type=\"run.googleapis.com/container/cpu/utilizations\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 0.8,
+            "duration": "300s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_MEAN"
+              }
+            ]
+          }
+        }
+      ],
+      "combiner": "OR",
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s",
+        "notificationRateLimit": {
+          "period": "300s"
+        }
+      },
+      "severity": "WARNING"
+    },
+    {
+      "displayName": "High Memory Usage - Backend",
+      "documentation": {
+        "content": "Alert ketika memory utilization lebih dari 85% selama 5 menit.\n\nPossible causes:\n- Memory leak di aplikasi\n- Large payload processing\n- Perlu increase memory limit\n\nAction: Check logs for memory issues, review recent code changes.",
+        "mimeType": "text/markdown"
+      },
+      "conditions": [
+        {
+          "displayName": "Memory utilization over 85%",
+          "conditionThreshold": {
+            "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"rag-backend\" AND metric.type=\"run.googleapis.com/container/memory/utilizations\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 0.85,
+            "duration": "300s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_MEAN"
+              }
+            ]
+          }
+        }
+      ],
+      "combiner": "OR",
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      },
+      "severity": "WARNING"
+    },
+    {
+      "displayName": "High Error Rate - 5xx Responses",
+      "documentation": {
+        "content": "Alert ketika ada lebih dari 10 error 5xx dalam 5 menit.\n\nIni menandakan:\n- Backend crash atau restart\n- Database connection issues\n- Third-party API down (Vertex AI, Firestore)\n\nAction: Check error logs immediately, check Cloud Run logs, verify dependencies.",
+        "mimeType": "text/markdown"
+      },
+      "conditions": [
+        {
+          "displayName": "More than 10 5xx errors in 5 minutes",
+          "conditionThreshold": {
+            "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"rag-backend\" AND metric.type=\"run.googleapis.com/request_count\" AND metric.labels.response_code_class=\"5xx\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 10,
+            "duration": "0s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "300s",
+                "perSeriesAligner": "ALIGN_RATE",
+                "crossSeriesReducer": "REDUCE_SUM"
+              }
+            ]
+          }
+        }
+      ],
+      "combiner": "OR",
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s",
+        "notificationRateLimit": {
+          "period": "600s"
+        }
+      },
+      "severity": "ERROR"
+    },
+    {
+      "displayName": "High Request Latency - P95",
+      "documentation": {
+        "content": "Alert ketika 95th percentile latency lebih dari 2 detik.\n\nPossible causes:\n- Slow database queries\n- Vertex AI RAG timeout\n- Network issues\n- Cold start problems\n\nAction: Check Cloud Trace, optimize queries, review RAG configuration.",
+        "mimeType": "text/markdown"
+      },
+      "conditions": [
+        {
+          "displayName": "P95 latency over 2 seconds",
+          "conditionThreshold": {
+            "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"rag-backend\" AND metric.type=\"run.googleapis.com/request_latencies\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 2000,
+            "duration": "300s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_DELTA",
+                "crossSeriesReducer": "REDUCE_PERCENTILE_95"
+              }
+            ]
+          }
+        }
+      ],
+      "combiner": "OR",
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      },
+      "severity": "WARNING"
+    },
+    {
+      "displayName": "Cloud Run Service Down",
+      "documentation": {
+        "content": "Alert ketika Cloud Run service tidak bisa diakses (uptime check failed).\n\nThis is CRITICAL - service completely down.\n\nAction:\n1. Check Cloud Run console for errors\n2. Check recent deployments\n3. Verify service configuration\n4. Check GCP status page for incidents",
+        "mimeType": "text/markdown"
+      },
+      "conditions": [
+        {
+          "displayName": "Uptime check failed",
+          "conditionThreshold": {
+            "filter": "resource.type=\"uptime_url\" AND metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\"",
+            "comparison": "COMPARISON_LT",
+            "thresholdValue": 1,
+            "duration": "180s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_FRACTION_TRUE"
+              }
+            ]
+          }
+        }
+      ],
+      "combiner": "OR",
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s",
+        "notificationRateLimit": {
+          "period": "60s"
+        }
+      },
+      "severity": "CRITICAL"
+    },
+    {
+      "displayName": "Log-Based Error Spike",
+      "documentation": {
+        "content": "Alert ketika ada lebih dari 20 error log dalam 10 menit.\n\nIni mendeteksi:\n- Application errors\n- Unhandled exceptions\n- Critical bugs\n\nAction: Check Error Reporting dashboard, review recent code changes.",
+        "mimeType": "text/markdown"
+      },
+      "conditions": [
+        {
+          "displayName": "More than 20 error logs in 10 minutes",
+          "conditionThreshold": {
+            "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"rag-backend\" AND severity>=ERROR",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 20,
+            "duration": "0s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "600s",
+                "perSeriesAligner": "ALIGN_RATE",
+                "crossSeriesReducer": "REDUCE_COUNT"
+              }
+            ]
+          }
+        }
+      ],
+      "combiner": "OR",
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "3600s"
+      },
+      "severity": "ERROR"
+    },
+    {
+      "displayName": "Container Instance Count Spike",
+      "documentation": {
+        "content": "Alert ketika jumlah instance Cloud Run melebihi 8 (mendekati max 10).\n\nIni bisa menandakan:\n- Traffic surge\n- Auto-scaling triggered\n- Potential cost increase\n\nAction: Monitor traffic patterns, consider adjusting max instances if needed.",
+        "mimeType": "text/markdown"
+      },
+      "conditions": [
+        {
+          "displayName": "More than 8 active instances",
+          "conditionThreshold": {
+            "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"rag-backend\" AND metric.type=\"run.googleapis.com/container/instance_count\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 8,
+            "duration": "300s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_MEAN"
+              }
+            ]
+          }
+        }
+      ],
+      "combiner": "OR",
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      },
+      "severity": "INFO"
+    }
+  ],
+  "notificationChannels": [
+    {
+      "displayName": "Admin Email",
+      "type": "email",
+      "labels": {
+        "email_address": "admin@example.com"
+      },
+      "description": "Primary email channel for critical alerts"
+    },
+    {
+      "displayName": "Dev Team Slack",
+      "type": "slack",
+      "labels": {
+        "channel_name": "#alerts-production",
+        "url": "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"
+      },
+      "description": "Slack channel for all alerts"
+    }
+  ],
+  "installation_instructions": {
+    "step1": "Replace 'admin@example.com' with your actual admin email",
+    "step2": "Replace Slack webhook URL with your actual Slack incoming webhook",
+    "step3": "Create notification channels first using: gcloud alpha monitoring channels create --config-from-file=channels.json",
+    "step4": "Get channel IDs from: gcloud alpha monitoring channels list",
+    "step5": "Add 'notificationChannels' field to each policy with the channel IDs",
+    "step6": "Apply policies using: gcloud alpha monitoring policies create --policy-from-file=alert_policies.json"
+  },
+  "usage_notes": {
+    "severity_levels": {
+      "CRITICAL": "Service down, immediate action required",
+      "ERROR": "Significant issues affecting users, urgent action needed",
+      "WARNING": "Potential issues, monitor closely",
+      "INFO": "Informational alerts, awareness only"
+    },
+    "autoClose": "Alerts auto-close after specified duration if condition resolves",
+    "notificationRateLimit": "Prevents alert spam by limiting notification frequency",
+    "customization": "Adjust thresholds based on your actual traffic patterns and requirements"
+  }
+}

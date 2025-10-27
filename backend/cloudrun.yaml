@@ -1,0 +1,86 @@
+# cloudrun.yaml - Konfigurasi Cloud Run Service
+# File ini mendefinisikan bagaimana backend akan di-deploy di Cloud Run
+
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: rag-backend
+  annotations:
+    # Annotation untuk Cloud Run
+    run.googleapis.com/ingress: all  # Allow semua traffic (public)
+    run.googleapis.com/launch-stage: BETA
+spec:
+  template:
+    metadata:
+      annotations:
+        # Autoscaling configuration
+        autoscaling.knative.dev/minScale: '0'  # Scale to zero saat tidak ada traffic
+        autoscaling.knative.dev/maxScale: '10'  # Maksimal 10 instances
+        
+        # Cloud SQL connection (jika menggunakan Cloud SQL)
+        # run.googleapis.com/cloudsql-instances: PROJECT_ID:REGION:INSTANCE_NAME
+    spec:
+      # Concurrency: berapa request yang bisa ditangani 1 container
+      containerConcurrency: 80
+      
+      # Timeout untuk request (max 60 menit untuk Cloud Run)
+      timeoutSeconds: 300
+      
+      # Service account untuk akses GCP resources
+      # serviceAccountName: rag-backend-sa@PROJECT_ID.iam.gserviceaccount.com
+      
+      containers:
+      - name: rag-backend
+        # Image akan di-set saat deployment via deploy.sh
+        image: REGION-docker.pkg.dev/PROJECT_ID/rag-backend/backend:latest
+        
+        ports:
+        - name: http1
+          containerPort: 8080
+        
+        # Environment variables
+        env:
+        - name: NODE_ENV
+          value: "production"
+        - name: PORT
+          value: "8080"
+        # Tambahkan env vars lainnya sesuai kebutuhan:
+        # - name: GEMINI_API_KEY
+        #   valueFrom:
+        #     secretManagerKeyRef:
+        #       key: gemini-api-key
+        #       name: latest
+        
+        # Resource limits
+        resources:
+          limits:
+            # Memory maksimal per container
+            memory: 512Mi
+            # CPU maksimal (1000m = 1 CPU core)
+            cpu: '1000m'
+          requests:
+            # Memory minimum yang direserve
+            memory: 256Mi
+            # CPU minimum
+            cpu: '500m'
+        
+        # Startup probe - cek apakah container sudah siap
+        startupProbe:
+          httpGet:
+            path: /api/health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          failureThreshold: 3
+        
+        # Liveness probe - cek apakah container masih berjalan
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 8080
+          periodSeconds: 10
+          failureThreshold: 3
+
+  traffic:
+  - percent: 100
+    latestRevision: true

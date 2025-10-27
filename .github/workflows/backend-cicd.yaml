@@ -1,0 +1,133 @@
+name: Backend CI/CD Pipeline
+
+# Trigger: otomatis jalan saat push ke branch main
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-cicd.yaml'
+  workflow_dispatch: # Bisa dijalankan manual dari GitHub UI
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  SERVICE_NAME: rag-backend
+  REGION: asia-southeast2
+  IMAGE: gcr.io/${{ secrets.GCP_PROJECT_ID }}/rag-backend
+
+jobs:
+  # Job 1: Lint dan Test
+  test:
+    name: Lint & Test Backend
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+      
+      - name: Install dependencies
+        working-directory: ./backend
+        run: npm ci
+      
+      # Jalankan linting untuk cek code quality
+      - name: Run ESLint
+        working-directory: ./backend
+        run: npm run lint
+        continue-on-error: true # Lanjut meski ada warning
+      
+      # Jalankan unit tests
+      - name: Run Tests
+        working-directory: ./backend
+        run: npm test
+        env:
+          NODE_ENV: test
+
+  # Job 2: Build dan Deploy ke Cloud Run
+  deploy:
+    name: Build & Deploy to Cloud Run
+    runs-on: ubuntu-latest
+    needs: test # Tunggu job test selesai dulu
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      # Setup Google Cloud SDK
+      - name: Setup Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          service_account_key: ${{ secrets.GCP_SA_KEY }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          export_default_credentials: true
+      
+      # Konfigurasi Docker untuk push ke GCR
+      - name: Configure Docker for GCR
+        run: gcloud auth configure-docker
+      
+      # Build Docker image menggunakan Cloud Build
+      - name: Build Docker Image
+        working-directory: ./backend
+        run: |
+          gcloud builds submit \
+            --tag ${{ env.IMAGE }}:${{ github.sha }} \
+            --tag ${{ env.IMAGE }}:latest \
+            --timeout=10m
+      
+      # Deploy image ke Cloud Run
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy ${{ env.SERVICE_NAME }} \
+            --image ${{ env.IMAGE }}:${{ github.sha }} \
+            --region ${{ env.REGION }} \
+            --platform managed \
+            --allow-unauthenticated \
+            --memory 512Mi \
+            --cpu 1 \
+            --timeout 300 \
+            --max-instances 10 \
+            --min-instances 0 \
+            --set-env-vars NODE_ENV=production \
+            --set-env-vars PROJECT_ID=${{ secrets.GCP_PROJECT_ID }} \
+            --quiet
+      
+      # Ambil URL service yang baru di-deploy
+      - name: Get Service URL
+        id: get-url
+        run: |
+          SERVICE_URL=$(gcloud run services describe ${{ env.SERVICE_NAME }} \
+            --region ${{ env.REGION }} \
+            --format 'value(status.url)')
+          echo "url=$SERVICE_URL" >> $GITHUB_OUTPUT
+          echo "Backend deployed to: $SERVICE_URL"
+      
+      # Health check untuk memastikan service berjalan
+      - name: Health Check
+        run: |
+          sleep 10
+          curl -f ${{ steps.get-url.outputs.url }}/health || exit 1
+
+  # Job 3: Notifikasi (opsional)
+  notify:
+    name: Send Notification
+    runs-on: ubuntu-latest
+    needs: deploy
+    if: always() # Jalan meskipun deploy gagal
+    
+    steps:
+      - name: Notify Deploy Status
+        run: |
+          if [ "${{ needs.deploy.result }}" == "success" ]; then
+            echo "✅ Backend deployment successful!"
+            # Tambahkan integrasi Slack/Email di sini jika perlu
+          else
+            echo "❌ Backend deployment failed!"
+            # Kirim alert ke admin
+          fi
